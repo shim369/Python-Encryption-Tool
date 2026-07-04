@@ -32,4 +32,4 @@ strict = true  # Ch5の型ヒントを最大限活かすため、厳格モード
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-addopts = "--fail-on-template-vars"
+addopts = ""

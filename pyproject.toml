@@ -30,3 +30,6 @@ known-first-party = ["encryption_tool"]
 python_version = "3.12"
 strict = true  # Ch5の型ヒントを最大限活かすため、厳格モードを有効化
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--fail-on-template-vars"

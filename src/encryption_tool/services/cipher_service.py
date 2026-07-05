@@ -1,5 +1,4 @@
-from cryptography.exceptions import InvalidToken
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from encryption_tool.models.result import EncryptionResult
 

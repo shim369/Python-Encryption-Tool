@@ -6,7 +6,7 @@ ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("dark-blue")
 
 
-class EncryptionGui(ctk.CTk):
+class EncryptionGui(ctk.CTk):  # type: ignore[misc]
     def __init__(self) -> None:
         super().__init__()
 

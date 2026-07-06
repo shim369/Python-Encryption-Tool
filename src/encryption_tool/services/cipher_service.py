@@ -4,7 +4,6 @@ from encryption_tool.models.result import EncryptionResult
 
 
 class CipherService:
-
     def __init__(self) -> None:
         pass
 

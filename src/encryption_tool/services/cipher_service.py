@@ -12,17 +12,14 @@ class CipherService:
         """安全な共通鍵を生成する（Ch5: 戻り値の型ヒント）"""
         return Fernet.generate_key()  # 戻り値をしっかり return する
 
-    def encrypt_text(self, text: str, key: bytes) -> EncryptionResult:
+    def encrypt_text(self, byte_data: bytes, key: bytes) -> EncryptionResult:
         """文字列を暗号化し、結果オブジェクトを返す"""
         try:
-            # 1. str を bytes に変換
-            byte_data = text.encode("utf-8")
-
-            # 2. 引数の key を使って Fernet インスタンスを作成し、暗号化
+            # 引数の key を使って Fernet インスタンスを作成し、暗号化
             f = Fernet(key)
             token = f.encrypt(byte_data)
 
-            # 3. 成功結果（success=True）をクラスに包んで返す
+            # 成功結果（success=True）をクラスに包んで返す
             return EncryptionResult(success=True, data=token)
 
         except Exception as e:

@@ -1,4 +1,4 @@
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
@@ -84,8 +84,20 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         # パスワードが空文字かどうかをチェックする
         password = self.password_entry.get()
         if not password:
-            print("エラー: パスワードを入力してください。")
+            messagebox.showwarning("入力エラー", "パスワードを入力してください。")
             return
+
+        # エントリーから選択されたパスを取得
+        target_path = self.file_entry.get()
+
+        # 未入力、または初期文字のままの場合にエラーを出す
+        if not target_path or target_path == "ファイルが選択されていません":
+            messagebox.showwarning("選択エラー", "対象のファイルまたはフォルダを選択してください。")
+            return
+
+        # チェックがすべて通ったら、f-stringを使ってログを出す
+        print(f"[DEBUG] バリデーション成功: パスワード入力OK, 対象パス: {target_path}")
+        pass
 
         self.result_textbox.delete("1.0", ctk.END)
         self.result_textbox.insert("1.0", "【システム】暗号化処理を開始します...（未実装）")

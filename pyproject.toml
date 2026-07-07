@@ -28,7 +28,7 @@ packages = ["src/encryption_tool"]
 
 [tool.ruff]
 target-version = "py312"
-line-length = 120
+line-length = 130
 
 [tool.ruff.lint]
 # E: pycodestyleエラー, F: Pyflakes, I: isort(並び替え), N: PEP8命名規則, UP: pyupgrade

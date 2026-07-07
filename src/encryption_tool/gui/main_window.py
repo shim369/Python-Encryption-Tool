@@ -1,23 +1,32 @@
+import base64
+from pathlib import Path
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
+
+from encryption_tool.services.cipher_service import CipherService
+from encryption_tool.services.file_service import FileService
 
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("dark-blue")
 
 
 class EncryptionGui(ctk.CTk):  # type: ignore[misc]
+
     def __init__(self) -> None:
         super().__init__()
+        # 裏方のサービスをインスタンス化して保持
+        self.cipher_service = CipherService()
+        self.file_service = FileService(self.cipher_service)
 
         self.title("Python Encryption Tool")
-        self.geometry("400x600")  # 縦長のレイアウトに合わせて調整
+        self.geometry("400x600")
 
         # ウィンドウ全体の伸縮設定
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
-        # メインパネル（画面全体に広がるように変更）
+        # メインパネル
         self.main_panel = ctk.CTkFrame(master=self, corner_radius=10)
         self.main_panel.grid(row=0, column=0, padx=20, pady=20, sticky="nsew")
 
@@ -30,13 +39,13 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         )
         self.password_entry.pack(padx=20, pady=10)
 
-        # 2. ファイル選択エリア（横並びにするためにサブフレームを作成）
+        # 2. ファイル選択エリア
         self.file_frame = ctk.CTkFrame(master=self.main_panel, fg_color="transparent")
         self.file_frame.pack(padx=20, pady=10, fill="x")
 
         self.file_entry = ctk.CTkEntry(
             master=self.file_frame,
-            placeholder_text="ファイルを選択してください",
+            placeholder_text="ファイルまたはフォルダを選択してください",
             width=200,
         )
         self.file_entry.pack(side="left", padx=(0, 10), expand=True, fill="x")
@@ -62,7 +71,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         self.decrypt_button = ctk.CTkButton(
             master=self.main_panel,
             text="復号実行",
-            command=self._on_decrypt,  # タイポを修正
+            command=self._on_decrypt,
             width=300,
         )
         self.decrypt_button.pack(padx=20, pady=10)
@@ -72,37 +81,62 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         self.result_textbox.pack(padx=20, pady=20, expand=True, fill="both")
 
     def _select_file(self) -> None:
-        """ファイル選択ダイアログを開き、パスを入力欄に反映する"""
+        """ファイルまたはフォルダの選択ダイアログを開く"""
+        # 拡張性を考えて、ファイルでもフォルダでもパスを取得できるようにする
         file_path = filedialog.askopenfilename()
+        if not file_path:
+            # ファイルが選ばれなかった場合はフォルダ選択を試みる
+            file_path = filedialog.askdirectory()
+
         if file_path:
-            # 既存の文字を消して、新しいパスを挿入
             self.file_entry.delete(0, ctk.END)
             self.file_entry.insert(0, file_path)
 
+    def _derive_key(self, password: str) -> bytes:
+        """【簡易版】パスワード文字列を強引に32バイトの鍵（bytes）に変換する"""
+        padded = password.ljust(32)[:32]
+        return base64.urlsafe_b64encode(padded.encode("utf-8"))
+
     def _on_encrypt(self) -> None:
         """暗号化ボタンが押されたときのイベントハンドラ"""
-        # パスワードが空文字かどうかをチェックする
         password = self.password_entry.get()
         if not password:
             messagebox.showwarning("入力エラー", "パスワードを入力してください。")
             return
 
-        # エントリーから選択されたパスを取得
-        target_path = self.file_entry.get()
-
-        # 未入力、または初期文字のままの場合にエラーを出す
-        if not target_path or target_path == "ファイルが選択されていません":
+        target_path_str = self.file_entry.get()
+        if not target_path_str or target_path_str == "ファイルまたはフォルダを選択してください":
             messagebox.showwarning("選択エラー", "対象のファイルまたはフォルダを選択してください。")
             return
 
-        # チェックがすべて通ったら、f-stringを使ってログを出す
-        print(f"[DEBUG] バリデーション成功: パスワード入力OK, 対象パス: {target_path}")
-        pass
+        print(f"[DEBUG] バリデーション成功: パスワード入力OK, 対象パス: {target_path_str}")
 
         self.result_textbox.delete("1.0", ctk.END)
-        self.result_textbox.insert("1.0", "【システム】暗号化処理を開始します...（未実装）")
+        self.result_textbox.insert("1.0", "【システム】暗号化処理を開始します...\n")
+
+        # 鍵とパスの生成
+        key = self._derive_key(password)
+        target_path = Path(target_path_str)
+
+        if target_path.is_dir():
+            # フォルダの場合は一括処理
+            self.file_service.encrypt_batch(target_path, key)
+            self.result_textbox.insert(ctk.END, "【システム】フォルダ内の暗号化が完了しました！\n")
+        elif target_path.is_file():
+            # ファイル単体の場合の処理
+            data = target_path.read_bytes()
+            result = self.cipher_service.encrypt_bytes(data, key)
+            if result.success and result.data:
+                enc_path = target_path.with_name(f"{target_path.name}.enc")
+                enc_path.write_bytes(result.data)
+                self.result_textbox.insert(ctk.END, f"【システム】ファイル単体の暗号化が完了しました！\n出力: {enc_path.name}\n")
+            else:
+                self.result_textbox.insert(ctk.END, f"【エラー】暗号化に失敗しました: {result.error_message}\n")
+        else:
+            messagebox.showerror("エラー", "有効なファイルまたはフォルダではありません。")
 
     def _on_decrypt(self) -> None:
         """復号ボタンが押されたときのイベントハンドラ"""
+
         self.result_textbox.delete("1.0", ctk.END)
         self.result_textbox.insert("1.0", "【システム】復号処理を開始します...（未実装）")

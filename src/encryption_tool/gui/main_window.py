@@ -136,6 +136,47 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
 
     def _on_decrypt(self) -> None:
         """復号ボタンが押されたときのイベントハンドラ"""
+        # 1. パスワードとパスのバリデーション（暗号化と同じ）
+        password = self.password_entry.get()
+        if not password:
+            messagebox.showwarning("入力エラー", "パスワードを入力してください。")
+            return
+
+        target_path_str = self.file_entry.get()
+        if not target_path_str or target_path_str == "ファイルまたはフォルダを選択してください":
+            messagebox.showwarning("選択エラー", "対象のファイルまたはフォルダを選択してください。")
+            return
 
         self.result_textbox.delete("1.0", ctk.END)
-        self.result_textbox.insert("1.0", "【システム】復号処理を開始します...（未実装）")
+        self.result_textbox.insert("1.0", "【システム】復号処理を開始します...\n")
+
+        # 2. 鍵の準備とPathオブジェクト化
+        key = self._derive_key(password)
+        target_path = Path(target_path_str)
+
+        # 3. ファイル単体の場合の復号ロジック
+        if target_path.is_file():
+            # 暗号化されたバイナリデータを読み込む
+            encrypted_data = target_path.read_bytes()
+
+            # decrypt_bytes を呼び出す
+            result = self.cipher_service.decrypt_bytes(encrypted_data, key)
+
+            if result.success and result.data:
+                # 拡張子から .enc を取り除く（例: test.txt.enc -> test.txt）
+                # もし末尾が .enc でなければ、後ろに .dec などをつける安全設計
+                if target_path.suffix == ".enc":
+                    dec_path = target_path.with_suffix("")
+                else:
+                    dec_path = target_path.with_name(f"{target_path.name}.dec")
+
+                # 復号された生のバイナリを書き出す
+                dec_path.write_bytes(result.data)
+                self.result_textbox.insert(ctk.END, f"【システム】復号が完了しました！\n出力: {dec_path.name}\n")
+            else:
+                # 鍵が違ったり、データが壊れている場合はここに落ちる（InvalidTokenなど）
+                self.result_textbox.insert(ctk.END, f"【エラー】復号に失敗しました:\n{result.error_message}\n")
+        elif target_path.is_dir():
+            self.result_textbox.insert(ctk.END, "【システム】フォルダの一括復号は現在未実装です。\n")
+        else:
+            messagebox.showerror("エラー", "有効なファイルではありません。")

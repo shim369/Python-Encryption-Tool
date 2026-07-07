@@ -12,7 +12,6 @@ ctk.set_default_color_theme("dark-blue")
 
 
 class EncryptionGui(ctk.CTk):  # type: ignore[misc]
-
     def __init__(self) -> None:
         super().__init__()
         # 裏方のサービスをインスタンス化して保持

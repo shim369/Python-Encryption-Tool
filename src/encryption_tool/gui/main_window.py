@@ -81,6 +81,12 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
 
     def _on_encrypt(self) -> None:
         """暗号化ボタンが押されたときのイベントハンドラ"""
+        # パスワードが空文字かどうかをチェックする
+        password = self.password_entry.get()
+        if not password:
+            print("エラー: パスワードを入力してください。")
+            return
+
         self.result_textbox.delete("1.0", ctk.END)
         self.result_textbox.insert("1.0", "【システム】暗号化処理を開始します...（未実装）")
 

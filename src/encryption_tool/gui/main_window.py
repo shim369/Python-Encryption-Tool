@@ -100,29 +100,6 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         padded = password.ljust(32)[:32]
         return base64.urlsafe_b64encode(padded.encode("utf-8"))
 
-    def _inspect_app_state(self) -> None:
-        """アプリの内部状態を徹底検証するデバッグ用インスペクション関数"""
-        logger.debug("=== アプリケーション内部状態インスペクション開始 ===")
-
-        # 1. 【dir() と __dict__ の違い】
-        all_attributes = dir(self)
-        logger.debug(f"[dir()] 利用可能な属性・メソッドの総数: {len(all_attributes)}")
-
-        state_dict = self.__dict__  # または vars(self)
-        logger.debug(f"[__dict__] インスタンス変数の辞書要素数: {len(state_dict)}")
-        logger.debug(f"[__dict__確認] password_entryオブジェクト: {state_dict.get('password_entry')}")
-
-        # 2. 【type() と __name__】
-        gui_type = type(self)
-        logger.debug(f"[type()] 型オブジェクト: {gui_type}")
-        logger.debug(f"[__name__] クラス名文字列: {gui_type.__name__}")
-
-        # 3. 【isinstance() と type() is の違い（継承の罠）】
-        logger.debug(f"[isinstance] ctk.CTkのインスタンスか?: {isinstance(self, ctk.CTk)}")
-        logger.debug(f"[type() is] 厳密にctk.CTk型か?: {type(self) is ctk.CTk}")
-
-        logger.debug("=== アプリケーション内部状態インスペクション終了 ===")
-
     def _on_encrypt(self) -> None:
         """暗号化ボタンが押されたときのイベントハンドラ"""
         password = self.password_entry.get()
@@ -138,9 +115,6 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
             return
 
         logger.info(f"暗号化バリデーション成功: 対象パス={target_path_str}")
-
-        # 内部状態インスペクションを実行！
-        self._inspect_app_state()
 
         self.result_textbox.delete("1.0", ctk.END)
         self.result_textbox.insert("1.0", "【システム】暗号化処理を開始します...\n")
@@ -183,9 +157,6 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
             return
 
         logger.info(f"復号バリデーション成功: 対象パス={target_path_str}")
-
-        # 内部状態インスペクションを実行！
-        self._inspect_app_state()
 
         self.result_textbox.delete("1.0", ctk.END)
         self.result_textbox.insert("1.0", "【システム】復号処理を開始します...\n")

@@ -19,7 +19,7 @@ VALID_KEY_2 = base64.urlsafe_b64encode(b"abcdefghijklmnopqrstuvwxyz123456")
     "byte_data, key",
     [
         (b"hello world", VALID_KEY_1),  # 有効なBase64鍵
-        (b"", VALID_KEY_2),           # 空データと有効なBase64鍵
+        (b"", VALID_KEY_2),  # 空データと有効なBase64鍵
     ],
 )
 def test_encrypt_decrypt_bytes_success(byte_data: bytes, key: bytes) -> None:
@@ -44,6 +44,7 @@ def test_encrypt_decrypt_bytes_success(byte_data: bytes, key: bytes) -> None:
 # =====================================================================
 # 2. 異常系・境界条件テスト: 3大例外の検証（TypeError, ValueError, MemoryError）
 # =====================================================================
+
 
 def test_type_error_boundary_conditions() -> None:
     """TypeErrorが発生する境界条件を検証"""
@@ -101,14 +102,15 @@ def test_memory_error_boundary_condition() -> None:
 # 3. クラス設計テスト: dataclasses の型アノテーション漏れひっかけ仕様の検証
 # =====================================================================
 
+
 def test_dataclass_annotation_trap_simulation() -> None:
     """dataclassesにおいて型アノテーションがない変数がフィールドとして扱われない仕様を検証"""
 
     # 型アノテーションがない変数はフィールド（fields()）にならずクラス変数になる
     @dataclass
     class AppConfigTrap:
-        port: int                 # アノテーションあり -> フィールドになる
-        debug = True              # アノテーションなし -> クラス変数になる（罠！）
+        port: int  # アノテーションあり -> フィールドになる
+        debug = True  # アノテーションなし -> クラス変数になる（罠！）
 
     # 1. fields() 関数が認識するフィールド定義の数を検証
     detected_fields = fields(AppConfigTrap)

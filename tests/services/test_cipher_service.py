@@ -83,7 +83,7 @@ def test_value_error_boundary_conditions() -> None:
     # 代入文でのアンパック要素数不一致による本物の ValueError 検証
     with pytest.raises(ValueError):
         # 変数名にアンダースコアを付与し、Ruffの未使用変数警告を回避
-        _x, _y = (1, 2, 3) # type: ignore[misc]
+        _x, _y = (1, 2, 3)  # type: ignore[misc]
 
     # zip(strict=True) で長さが異なる場合の本物の ValueError 検証
     list_a = [1, 2, 3]

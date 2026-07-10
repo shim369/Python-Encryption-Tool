@@ -20,16 +20,10 @@ class FileService:
         except ValueError:
             return
 
-        # --- ファイル処理の部分 ---
-        all_data = first_file.read_bytes()
+        if first_file.is_file():
+            all_data = first_file.read_bytes()
+            result = self.cipher_service.encrypt_bytes(all_data, key)
 
-        # CipherService の encrypt_text は bytes もそのまま受け取れるように少しだけ調整
-        result = self.cipher_service.encrypt_bytes(all_data, key)
-
-        if result.success and result.data:
-            # 元のファイル名＋ .enc という暗号化ファイルを作る
-            enc_path = first_file.with_name(f"{first_file.name}.enc")
-            enc_path.write_bytes(result.data)
-
-            # 元のファイルを削除すれば、完全な暗号化フォルダの完成
-            # first_file.unlink()
+            if result.success and result.data:
+                enc_path = first_file.with_name(f"{first_file.name}.enc")
+                enc_path.write_bytes(result.data)

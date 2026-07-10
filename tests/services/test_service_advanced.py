@@ -142,8 +142,8 @@ def test_patch_context_manager_and_creation() -> None:
     # 元のオブジェクトに存在しない属性（secret_key）であっても、
     # create=True をつければ例外（AttributeError）にならず、新規にモックを生成して配置できる
     with patch.object(config, "secret_key", "mocked_key", create=True):
-        assert config.secret_key == "mocked_key" # type: ignore[attr-defined]
+        assert config.secret_key == "mocked_key"  # type: ignore[attr-defined]
 
     # もちろん、with を抜ければ存在しない状態（AttributeError）に戻る
     with pytest.raises(AttributeError):
-        _ = config.secret_key # type: ignore[attr-defined]
+        _ = config.secret_key  # type: ignore[attr-defined]

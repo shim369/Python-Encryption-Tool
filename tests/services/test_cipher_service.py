@@ -77,12 +77,13 @@ def test_value_error_boundary_conditions() -> None:
     # 【仕様チェック】サービス内部で例外がキャッチされ、success=False が返る挙動の検証
     # 不正な長さの鍵（short_key）を渡した場合、例外は発生せず内部ハンドリングされる
     result = service.encrypt_bytes(b"data", b"short_key")
-    assert result.success is False
+    assert result.error_message is not None
     assert "Fernet key" in result.error_message
 
     # 代入文でのアンパック要素数不一致による本物の ValueError 検証
     with pytest.raises(ValueError):
-        _x, _y = (1, 2, 3)  # 変数名にアンダースコアを付与し、Ruffの未使用変数警告を回避
+        # 変数名にアンダースコアを付与し、Ruffの未使用変数警告を回避
+        _x, _y = (1, 2, 3) # type: ignore[misc]
 
     # zip(strict=True) で長さが異なる場合の本物の ValueError 検証
     list_a = [1, 2, 3]

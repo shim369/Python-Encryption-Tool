@@ -27,7 +27,7 @@ def test_mock_advanced_features() -> None:
     mock_service = create_autospec(TargetService, instance=True)
 
     with pytest.raises(TypeError):
-        mock_service.execute_logic(user_id=123, email="test@example.com")  # type: ignore[call-arg]
+        mock_service.execute_logic(user_id=123, email="test@example.com")
 
     # spec_set = True
     # 指定したオブジェクトに存在しない属性の「取得」だけでなく「代入（セット）」にも AttributeError を課す
@@ -42,7 +42,7 @@ def test_mock_advanced_features() -> None:
 
     with pytest.raises(AttributeError):
         # タイポ（assret_called）した瞬間に例外を投げて保護してくれる
-        mock_safe.assret_called_with()  # type: ignore[attr-defined]
+        mock_safe.assret_called_with()
 
     # assert_called_with()
     # 最後に実行された際の引数が「期待値と厳密に一致するか」を検証する
@@ -61,7 +61,7 @@ def test_mock_advanced_features() -> None:
 # =====================================================================
 
 
-async def sample_async_generator() -> AsyncGenerator[str, None]:
+async def sample_async_generator() -> AsyncGenerator[str]:
     """暗号化バッチ処理などを想定した非同期ジェネレータ"""
     yield "first_chunk"
     yield "second_chunk"
@@ -142,8 +142,8 @@ def test_patch_context_manager_and_creation() -> None:
     # 元のオブジェクトに存在しない属性（secret_key）であっても、
     # create=True をつければ例外（AttributeError）にならず、新規にモックを生成して配置できる
     with patch.object(config, "secret_key", "mocked_key", create=True):
-        assert config.secret_key == "mocked_key"
+        assert config.secret_key == "mocked_key" # type: ignore[attr-defined]
 
     # もちろん、with を抜ければ存在しない状態（AttributeError）に戻る
     with pytest.raises(AttributeError):
-        _ = config.secret_key
+        _ = config.secret_key # type: ignore[attr-defined]

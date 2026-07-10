@@ -8,7 +8,7 @@ class FileService:
     def __init__(self, cipher_service: CipherService) -> None:
         self.cipher_service = cipher_service
 
-    def scan_dir(self, dir_path: Path) -> Generator[Path, None, None]:
+    def scan_dir(self, dir_path: Path) -> Generator[Path]:
         """フォルダ内のすべてのファイルを逐次返す（.txt だけでなく全ファイル対象）"""
         yield from dir_path.glob("*")
 

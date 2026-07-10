@@ -1,7 +1,7 @@
 [project]
 name = "python-encryption-tool"
 version = "0.1.0"
-description = "Add your description here"
+description = "A secure file encryption tool equipped with modern cryptographic features and a robust layered architecture."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -28,20 +28,32 @@ encryption-tool = "encryption_tool.main:main"
 packages = ["src/encryption_tool"]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py313"  # requires-pythonに合わせて3.13に引き上げ
 line-length = 130
+# ★追加: 無駄な解析をスキップするための除外パス設定
+exclude = [
+    ".git",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "build",
+    "dist",
+]
 
 [tool.ruff.lint]
-# E: pycodestyleエラー, F: Pyflakes, I: isort(並び替え), N: PEP8命名規則, UP: pyupgrade
+# E: pycodestyleエラー, F: Pyflakes, I: isort(並び替え), N: PEP8命名規則, UP: pyupgrade, B: bugbear
 select = ["E", "F", "I", "N", "UP", "B"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["encryption_tool"]
 
+# ★追加: フォーマットの個別カスタマイズ要求を反映
+[tool.ruff.format]
+quote-style = "double"         # ダブルクォーテーションに統一
+indent-style = "space"         # インデントはスペース（4スペース）
+skip-magic-trailing-comma = false
+
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"  # requires-pythonに合わせて3.13に引き上げ
 strict = true
 ignore_missing_imports = true
-
-[tool.pytest.ini_options]
-addopts = ""

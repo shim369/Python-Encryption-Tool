@@ -1,11 +1,14 @@
 from cryptography.fernet import Fernet, InvalidToken
 
 from encryption_tool.models.result import EncryptionResult
+from encryption_tool.services.crypto_hasher import CryptoHasher
 
 
 class CipherService:
-    def __init__(self) -> None:
-        pass
+    def __init__(self, hasher: CryptoHasher | None = None) -> None:
+        """暗号化サービスを初期化。ハッシャーコンポーネントをコンポジション（has-a）可能にする"""
+        # 将来的にハッシュ化やソルト管理と連携する場合に備え、インスタンスを保持（委譲の準備）
+        self._hasher = hasher or CryptoHasher.create_default()
 
     @staticmethod
     def generate_key() -> bytes:

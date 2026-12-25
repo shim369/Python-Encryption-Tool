@@ -1,20 +1,42 @@
-import base64
+import os
+import queue
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, font
 
 import customtkinter as ctk
 
+from encryption_tool.gui import motion, theme
+from encryption_tool.gui.key_shape import cut_key
+from encryption_tool.gui.lock_scene import LockScene
+from encryption_tool.models.batch_report import BatchReport
+from encryption_tool.models.preview import Preview
 from encryption_tool.services.cipher_service import CipherService
 from encryption_tool.services.file_service import FileService
-from encryption_tool.utils.decorators import log_action, measure_time
+from encryption_tool.services.preview_service import PreviewService
+from encryption_tool.utils.decorators import log_action
 from encryption_tool.utils.logger import get_logger, setup_logger
 
 # アプリ起動時に1回だけ初期化を実行
 setup_logger()
 logger = get_logger(__name__)
 
-ctk.set_appearance_mode("Dark")
-ctk.set_default_color_theme("dark-blue")
+ctk.set_appearance_mode("Light")
+
+_FRAME_MS = 16
+_EMPTY = Preview(("ここにファイルの", "中身が出ます", "", ""), locked=False)
+
+
+@dataclass(frozen=True)
+class _Done:
+    """裏側の処理が終わったときに画面へ渡す結果"""
+
+    locking: bool
+    report: BatchReport | None
+    error: str | None = None
 
 
 class EncryptionGui(ctk.CTk):  # type: ignore[misc]
@@ -22,165 +44,378 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         super().__init__()
         self.cipher_service = CipherService()
         self.file_service = FileService(self.cipher_service)
+        self.preview_service = PreviewService(self.file_service)
+
+        self._target: Path | None = None
+        self._preview = _EMPTY
+        self._secret = os.urandom(16)
+        self._lock_teeth = cut_key("", self._secret)
+
+        self._progress = 0.0  # 0 = 開いている、1 = 閉まっている
+        self._refusal: float | None = None
+        self._cipher: tuple[str, ...] = ("",) * 4  # 暗号化でできた .enc の先頭
+        self._counter = ""  # フォルダを処理しているときの件数
+        self._messages: queue.SimpleQueue[_Done | tuple[int, int]] = queue.SimpleQueue()
+        self._waiting = False  # 裏側の処理が終わるのを待っている
+        self._busy = False
 
         self.title("Python Encryption Tool")
-        self.geometry("400x600")
+        self.geometry(f"{theme.WIDTH}x{theme.STAGE_HEIGHT + theme.TRAY_HEIGHT}")
+        self.resizable(False, False)
+        self.configure(fg_color=theme.TRAY)
+        self._build()
+        self._show_idle("ファイルを選んでください", "鍵をかけると、中身が暗号に変わります")
 
-        self.grid_rowconfigure(0, weight=1)
-        self.grid_columnconfigure(0, weight=1)
-
-        self.main_panel = ctk.CTkFrame(master=self, corner_radius=10)
-        self.main_panel.grid(row=0, column=0, padx=20, pady=20, sticky="nsew")
+    # =====================================================================
+    # 画面の組み立て
+    # =====================================================================
+    def _build(self) -> None:
+        installed = set(font.families(self))
+        body = theme.body_family(installed)
+        scale = float(ctk.ScalingTracker.get_window_scaling(self))
+        self.scene = LockScene(self, scale, theme.heading_family(installed), body)
+        self.scene.pack(side="top")
 
         self.password_entry = ctk.CTkEntry(
-            master=self.main_panel,
-            placeholder_text="パスワードを入力",
-            width=300,
-            show="*",
+            master=self.scene,
+            width=340,
+            height=54,
+            show="•",
+            corner_radius=10,
+            border_width=2,
+            border_color=theme.SILVER,
+            fg_color=theme.PAPER,
+            bg_color=theme.DAY,
+            text_color=theme.INK,
+            font=(body, 20),
         )
-        self.password_entry.pack(padx=20, pady=10)
+        self.scene.create_window(40 * scale, 216 * scale, window=self.password_entry, anchor="nw")
+        self.password_entry.bind("<KeyRelease>", self._on_password_typed)
+        self.password_entry.bind("<Return>", self._on_return)
 
-        self.file_frame = ctk.CTkFrame(master=self.main_panel, fg_color="transparent")
-        self.file_frame.pack(padx=20, pady=10, fill="x")
-
-        self.file_entry = ctk.CTkEntry(
-            master=self.file_frame,
-            placeholder_text="ファイルまたはフォルダを選択してください",
-            width=200,
+        tray = ctk.CTkFrame(self, width=theme.WIDTH, height=theme.TRAY_HEIGHT, fg_color=theme.TRAY, corner_radius=0)
+        tray.pack(side="top", fill="both", expand=True)
+        self.file_label = ctk.CTkLabel(
+            tray, text="", width=390, height=30, anchor="w", text_color=theme.INK, font=(body, 21, "bold")
         )
-        self.file_entry.pack(side="left", padx=(0, 10), expand=True, fill="x")
+        self.file_label.place(x=40, y=30)
 
-        self.file_button = ctk.CTkButton(
-            master=self.file_frame,
-            text="参照...",
-            command=self._select_file,
-            width=80,
-        )
-        self.file_button.pack(side="right")
+        def quiet(text: str, command: Callable[[], None]) -> ctk.CTkButton:
+            return ctk.CTkButton(
+                tray,
+                text=text,
+                command=command,
+                width=140,
+                height=48,
+                corner_radius=10,
+                fg_color=theme.QUIET,
+                hover_color=theme.QUIET_HOVER,
+                text_color=theme.INK,
+                text_color_disabled=theme.INK,
+                font=(body, 15, "bold"),
+            )
 
-        self.encrypt_button = ctk.CTkButton(
-            master=self.main_panel,
-            text="暗号化実行",
-            command=self._on_encrypt,
-            width=300,
-        )
-        self.encrypt_button.pack(padx=20, pady=10)
+        def action(text: str, command: Callable[[], None], width: int) -> ctk.CTkButton:
+            return ctk.CTkButton(
+                tray,
+                text=text,
+                command=command,
+                width=width,
+                height=62,
+                corner_radius=12,
+                border_width=2,
+                border_color=theme.BODY,
+                font=(body, 17, "bold"),
+            )
 
-        self.decrypt_button = ctk.CTkButton(
-            master=self.main_panel,
-            text="復号実行",
-            command=self._on_decrypt,
-            width=300,
-        )
-        self.decrypt_button.pack(padx=20, pady=10)
+        self.file_button = quiet("ファイルを選ぶ", self._select_file)
+        self.file_button.place(x=40, y=72)
+        self.folder_button = quiet("フォルダを選ぶ", self._select_folder)
+        self.folder_button.place(x=188, y=72)
+        self.decrypt_button = action("鍵を開ける（復号）", self._on_decrypt, 220)
+        self.decrypt_button.place(x=452, y=51)
+        self.encrypt_button = action("鍵をかける（暗号化）", self._on_encrypt, 236)
+        self.encrypt_button.place(x=684, y=51)
 
-        self.result_textbox = ctk.CTkTextbox(master=self.main_panel, width=300, height=150)
-        self.result_textbox.pack(padx=20, pady=20, expand=True, fill="both")
-
+    # =====================================================================
+    # 対象とパスワード
+    # =====================================================================
     def _select_file(self) -> None:
-        file_path = filedialog.askopenfilename()
-        if not file_path:
-            file_path = filedialog.askdirectory()
+        if path := filedialog.askopenfilename(parent=self, title="ファイルを選ぶ"):
+            self.open_target(Path(path))
 
-        if file_path:
-            self.file_entry.delete(0, ctk.END)
-            self.file_entry.insert(0, file_path)
+    def _select_folder(self) -> None:
+        if path := filedialog.askdirectory(parent=self, title="フォルダを選ぶ"):
+            self.open_target(Path(path))
 
-    def _derive_key(self, password: str) -> bytes:
-        padded = password.ljust(32)[:32]
-        return base64.urlsafe_b64encode(padded.encode("utf-8"))
+    def open_target(self, target: Path) -> None:
+        """対象を切り替え、暗号化済みなら閉じた錠、そうでなければ開いた錠を見せる"""
+        if self._busy:
+            return
+        try:
+            preview = self.preview_service.build(target)
+        except OSError as error:
+            logger.error("読み込みに失敗: %s", error)
+            self._show_idle("読み込めませんでした", str(error.strerror or error))
+            return
+        logger.info("対象を選択: %s", target)
+        self._target, self._preview = target, preview
+        self._progress = 1.0 if preview.locked else 0.0
+        # 前からあるファイルの鍵の形は分からないので、手元の鍵とは合わない形にしておく
+        self._lock_teeth = cut_key(os.urandom(8).hex(), self._secret)
+        if preview.locked:
+            self._show_idle("鍵がないと読めません", "パスワードを入れて、鍵を開けてください")
+        else:
+            self._show_idle("まだ誰でも読めます", "鍵をかけると、中身が暗号に変わります")
+
+    def _on_password_typed(self, _event: object) -> None:
+        if not self._busy:
+            self._draw()
+
+    def _on_return(self, _event: object) -> None:
+        if self._progress >= motion.SHUT:
+            self._on_decrypt()
+        else:
+            self._on_encrypt()
 
     # =====================================================================
-    # 複数デコレータの適用（measure_time が外側、log_action が内側で実行される）
+    # 暗号化と復号
     # =====================================================================
-    @measure_time
     @log_action("FILE_OR_DIR_ENCRYPT")
     def _on_encrypt(self) -> None:
         """暗号化ボタンが押されたときのイベントハンドラ"""
-        password = self.password_entry.get()
-        if not password:
-            logger.warning("入力エラー: パスワードが未入力です。")
-            messagebox.showwarning("入力エラー", "パスワードを入力してください。")
+        ready = self._validate()
+        if ready is None:
             return
-
-        target_path_str = self.file_entry.get()
-        if not target_path_str or target_path_str == "ファイルまたはフォルダを選択してください":
-            logger.warning("選択エラー: 対象パスが指定されていません。")
-            messagebox.showwarning("選択エラー", "対象のファイルまたはフォルダを選択してください。")
+        target, password = ready
+        if self._progress == 1.0:
+            self.scene.set_words("もう鍵がかかっています", "別のファイルを選ぶか、鍵を開けてください")
             return
+        self._lock_teeth = cut_key(password, self._secret)
+        self._start(True, lambda: self.file_service.encrypt_path(target, password, self._report_progress))
+        self._animate(goal=1.0)
 
-        logger.info("暗号化バリデーション成功: 対象パス=%s", target_path_str)
-
-        self.result_textbox.delete("1.0", ctk.END)
-        self.result_textbox.insert("1.0", "【システム】暗号化処理を開始します...\n")
-
-        key = self._derive_key(password)
-        target_path = Path(target_path_str)
-
-        if target_path.is_dir():
-            logger.info("フォルダ一括暗号化を開始: %s", target_path)
-            self.file_service.encrypt_batch(target_path, key)
-            self.result_textbox.insert(ctk.END, "【システム】フォルダ内の暗号化が完了しました！\n")
-        elif target_path.is_file():
-            logger.info("ファイル単体暗号化を開始: %s", target_path)
-            data = target_path.read_bytes()
-            result = self.cipher_service.encrypt_bytes(data, key)
-            if result.success and result.data:
-                enc_path = target_path.with_name(f"{target_path.name}.enc")
-                enc_path.write_bytes(result.data)
-                logger.info("ファイル暗号化成功: 出力=%s", enc_path.name)
-                self.result_textbox.insert(ctk.END, f"【システム】ファイル単体の暗号化が完了しました！\n出力: {enc_path.name}\n")
-            else:
-                logger.error("ファイル暗号化失敗: %s", result.error_message)
-                self.result_textbox.insert(ctk.END, f"【エラー】暗号化に失敗しました: {result.error_message}\n")
-        else:
-            logger.error("無効なパス指定: %s", target_path_str)
-            messagebox.showerror("エラー", "有効なファイルまたはフォルダではありません。")
-
-    @measure_time
-    @log_action("FILE_DECRYPT")
+    @log_action("FILE_OR_DIR_DECRYPT")
     def _on_decrypt(self) -> None:
         """復号ボタンが押されたときのイベントハンドラ"""
+        ready = self._validate()
+        if ready is None:
+            return
+        target, password = ready
+        if target.is_dir() and not self.file_service.encrypted_files(target):
+            self.scene.set_words("暗号化したファイルがありません", "フォルダの中に .enc が見つかりませんでした")
+            return
+        if self._progress == 0.0:
+            # 開いた錠から始めるときは、閉じた状態で見せる暗号文を先に用意する
+            self._load_cipher(self.file_service.encrypted_files(target)[0] if target.is_dir() else target)
+        # 鍵が合うかどうかは処理してみないと分からないので、結果が出てから鍵を動かす
+        self.scene.set_words("鍵を確かめています", target.name)
+        self._start(False, lambda: self.file_service.decrypt_path(target, password, self._report_progress))
+        self._wait_for_decrypt()
+
+    def _validate(self) -> tuple[Path, str] | None:
+        if self._busy:
+            return None
+        if self._target is None:
+            self.scene.set_words("ファイルを選んでください", "左下のボタンから、ファイルかフォルダを選べます")
+            return None
         password = self.password_entry.get()
         if not password:
-            logger.warning("入力エラー: パスワードが未入力です。")
-            messagebox.showwarning("入力エラー", "パスワードを入力してください。")
+            self.scene.set_words("パスワードが空です", "入力すると、鍵の形が決まります")
+            self.password_entry.focus_set()
+            return None
+        return self._target, password
+
+    def _start(self, locking: bool, job: Callable[[], BatchReport]) -> None:
+        """処理を別スレッドで走らせ、画面が固まらないようにする"""
+
+        def work() -> None:
+            try:
+                self._messages.put(_Done(locking, job()))
+            except Exception as error:
+                logger.exception("想定外のエラー")
+                self._messages.put(_Done(locking, None, str(error) or type(error).__name__))
+
+        self._waiting = True
+        self._set_busy(True)
+        # daemon にしないので、途中でウィンドウを閉じても書き込みは最後まで終わる
+        threading.Thread(target=work, name="encryption-worker", daemon=False).start()
+
+    def _report_progress(self, done: int, total: int) -> None:
+        self._messages.put((done, total))
+
+    def _receive(self) -> _Done | None:
+        """裏側から届いた通知を読む。tkinter の部品にはこのスレッドからだけ触る"""
+        while not self._messages.empty():
+            message = self._messages.get()
+            if isinstance(message, _Done):
+                self._waiting = False
+                return message
+            done, total = message
+            if total > 1:
+                self._counter = f"{done} / {total} 件"
+        return None
+
+    # =====================================================================
+    # 動き
+    # =====================================================================
+    def _animate(self, goal: float, done: _Done | None = None) -> None:
+        """goal まで動かす。暗号化のときは、処理が終わるまで鍵を回したところで待つ"""
+        locking = goal == 1.0
+        self._counter = ""
+        last = time.perf_counter()
+        result = done
+
+        def step() -> None:
+            nonlocal last, result
+            now = time.perf_counter()
+            # 描画が遅れても一気に飛ばないよう、1回に進む時間に上限を付ける
+            amount = min((now - last) * 1000, 60) / motion.DURATION_MS
+            last = now
+            if self._waiting and (received := self._receive()):
+                result = received
+                if not self._accept(result):
+                    return
+            limit = motion.TURNED if self._waiting else 1.0
+            self._progress = min(limit, self._progress + amount) if locking else max(0.0, self._progress - amount)
+            if self._progress == goal and result is not None:
+                self._finish(result)
+                return
+            self.scene.set_words(motion.step_label(self._progress, locking), self._counter or self._name())
+            self._draw()
+            self.after(_FRAME_MS, step)
+
+        step()
+
+    def _accept(self, done: _Done) -> bool:
+        """暗号化の結果を受け取る。1件も成功しなければ錠を開いた状態に戻す"""
+        if done.report is None or not done.report.succeeded:
+            self._progress = 0.0
+            self._set_busy(False)
+            self._show_idle("暗号化できませんでした", self._reason(done))
+            return False
+        output = done.report.succeeded[0].output
+        if output is not None:
+            self._load_cipher(output)
+        return True
+
+    def _wait_for_decrypt(self) -> None:
+        self._counter = ""
+        done = self._receive()
+        if done is None:
+            if self._counter:
+                self.scene.set_words("鍵を確かめています", self._counter)
+            self.after(_FRAME_MS, self._wait_for_decrypt)
             return
-
-        target_path_str = self.file_entry.get()
-        if not target_path_str or target_path_str == "ファイルまたはフォルダを選択してください":
-            logger.warning("選択エラー: 対象パスが指定されていません。")
-            messagebox.showwarning("選択エラー", "対象のファイルまたはフォルダを選択してください。")
+        if done.report is None or not done.report.succeeded:
+            if done.report is not None and done.report.is_wrong_key:
+                self._refuse()
+                return
+            self._set_busy(False)
+            self._show_idle("復号できませんでした", self._reason(done))
             return
+        output = done.report.succeeded[0].output
+        shown = self._target if self._target is not None and self._target.is_dir() else output
+        if shown is not None:
+            cipher = self._cipher_lines()
+            plain = self.preview_service.build(output if shown.is_dir() and output is not None else shown)
+            self._preview = Preview(plain.lines, locked=False)
+            self._cipher = cipher
+        self._lock_teeth = cut_key(self.password_entry.get(), self._secret)
+        self._progress = 1.0
+        self._animate(goal=0.0, done=done)
 
-        logger.info("復号バリデーション成功: 対象パス=%s", target_path_str)
+    def _refuse(self) -> None:
+        """違うパスワード。鍵は入るがピンがそろわず、回らない"""
+        logger.warning("パスワードが違うため復号できませんでした")
+        before, self._progress = self._progress, 1.0
+        started = time.perf_counter()
 
-        self.result_textbox.delete("1.0", ctk.END)
-        self.result_textbox.insert("1.0", "【システム】復号処理を開始します...\n")
+        def step() -> None:
+            self._refusal = (time.perf_counter() - started) * 1000 / motion.REFUSAL_MS
+            if self._refusal >= 1:
+                self._refusal, self._progress = None, before
+                self._set_busy(False)
+                self._draw()
+                self.password_entry.focus_set()
+                return
+            if self._refusal > 0.3:
+                self.scene.set_words("この鍵では開きません", "パスワードが違います。入力し直してください")
+            self._draw()
+            self.after(_FRAME_MS, step)
 
-        key = self._derive_key(password)
-        target_path = Path(target_path_str)
+        step()
 
-        if target_path.is_file():
-            logger.info("ファイル単体復号を開始: %s", target_path)
-            encrypted_data = target_path.read_bytes()
-            result = self.cipher_service.decrypt_bytes(encrypted_data, key)
-
-            if result.success and result.data:
-                if target_path.suffix == ".enc":
-                    dec_path = target_path.with_suffix("")
-                else:
-                    dec_path = target_path.with_name(f"{target_path.name}.dec")
-
-                dec_path.write_bytes(result.data)
-                logger.info("ファイル復号成功: 出力=%s", dec_path.name)
-                self.result_textbox.insert(ctk.END, f"【システム】復号が完了しました！\n出力: {dec_path.name}\n")
-            else:
-                logger.error("ファイル復号失敗（鍵不一致等の可能性）: %s", result.error_message)
-                self.result_textbox.insert(ctk.END, f"【エラー】復号に失敗しました:\n{result.error_message}\n")
-        elif target_path.is_dir():
-            logger.warning("フォルダ復号未対応の警告: %s", target_path)
-            self.result_textbox.insert(ctk.END, "【システム】フォルダの一括復号は現在未実装です。\n")
+    def _finish(self, done: _Done) -> None:
+        self._set_busy(False)
+        report = done.report
+        if report is None or self._target is None:
+            return
+        # 続けて反対の操作ができるよう、できたファイルを次の対象にする
+        if not self._target.is_dir() and (output := report.succeeded[0].output) is not None:
+            self._target = output
+        if len(report.outcomes) == 1:
+            sub = f"出力: {self._target.name if not self._target.is_dir() else Path(str(report.succeeded[0].output)).name}"
         else:
-            logger.error("無効なパス指定: %s", target_path_str)
-            messagebox.showerror("エラー", "有効なファイルではありません。")
+            sub = f"{len(report.succeeded)}件を{'暗号化' if done.locking else '復号'}しました"
+        if report.failed:
+            sub += f"（{len(report.failed)}件は失敗。詳しくはログへ）"
+        elif done.locking:
+            sub += "（元のファイルは残っています）"
+        self._show_idle("鍵がないと読めません" if done.locking else "まだ誰でも読めます", sub)
+
+    # =====================================================================
+    # 表示
+    # =====================================================================
+    def _show_idle(self, heading: str, sub: str) -> None:
+        self.scene.set_words(heading, sub)
+        self.file_label.configure(text=self._name() or "まだ選んでいません")
+        self._draw()
+
+    def _name(self) -> str:
+        if self._target is None:
+            return ""
+        name = self._target.name
+        return name if len(name) <= 24 else f"{name[:12]}…{name[-11:]}"
+
+    @staticmethod
+    def _reason(done: _Done) -> str:
+        if done.report is None:
+            return done.error or ""
+        if not done.report.outcomes:
+            return "対象のファイルがありません"
+        return done.report.outcomes[0].error or ""
+
+    def _cipher_lines(self) -> tuple[str, ...]:
+        return self._preview.lines if self._preview.locked else self._cipher
+
+    def _load_cipher(self, output: Path) -> None:
+        """錠の窓に、実際にできた暗号文の先頭を出す"""
+        try:
+            with output.open("rb") as file:
+                self._cipher = self.preview_service.cipher_lines(file.read(256))
+        except OSError as error:
+            logger.warning("暗号文の表示用の読み込みに失敗: %s", error)
+
+    def _draw(self) -> None:
+        self.scene.set_contents(self._preview.lines if not self._preview.locked else ("",) * 4, self._cipher_lines())
+        self.scene.set_teeth(cut_key(self.password_entry.get(), self._secret), self._lock_teeth)
+        self.scene.draw(motion.pose_at(self._progress, self._refusal))
+        self.password_entry.configure(bg_color=theme.NIGHT if self.scene.is_dark_at(210, 243) else theme.DAY)
+        self._highlight(self.decrypt_button, self._progress >= motion.SHUT)
+        self._highlight(self.encrypt_button, self._progress < motion.SHUT)
+
+    @staticmethod
+    def _highlight(button: ctk.CTkButton, primary: bool) -> None:
+        """今の状態で次に押すボタンを塗りつぶす"""
+        fill, ink = (theme.BODY, "#FFFFFF") if primary else (theme.TRAY, theme.BODY)
+        if button.cget("fg_color") != fill:
+            hover = theme.BODY_HOVER if primary else theme.QUIET
+            button.configure(fg_color=fill, hover_color=hover, text_color=ink, text_color_disabled=ink)
+
+    def _set_busy(self, busy: bool) -> None:
+        """処理中は、対象やパスワードが途中で変わらないようにする"""
+        self._busy = busy
+        state = "disabled" if busy else "normal"
+        for widget in (self.password_entry, self.file_button, self.folder_button, self.decrypt_button, self.encrypt_button):
+            widget.configure(state=state)

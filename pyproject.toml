@@ -1,20 +1,20 @@
 [project]
 name = "python-encryption-tool"
-version = "0.1.0"
+version = "0.2.0"
 description = "A secure file encryption tool equipped with modern cryptographic features and a robust layered architecture."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "cryptography>=49.0.0",
+    "cryptography>=51.0.1",
     "customtkinter>=6.0.0",
 ]
 
 [dependency-groups]
 dev = [
-    "mypy>=2.1.0",
-    "pytest>=9.1.1",
-    "pytest-asyncio>=1.4.0",
-    "ruff>=0.15.20",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
 ]
 
 [build-system]
@@ -57,3 +57,6 @@ skip-magic-trailing-comma = false
 python_version = "3.13"  # requires-pythonに合わせて3.13に引き上げ
 strict = true
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

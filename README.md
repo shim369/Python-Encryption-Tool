@@ -5,7 +5,7 @@ English | [日本語](README.ja.md)
 A desktop app that encrypts and decrypts files and folders with a password.
 An animated key and padlock show what is happening: your password cuts the key, and locking turns the contents into ciphertext.
 
-![A customer list is locked, refuses a wrong password, and opens with the right one](docs/images/demo-en.gif)
+<img src="docs/images/demo-en.gif" width="720" alt="A customer list is locked, refuses a wrong password, and opens with the right one">
 
 ## Screenshots
 

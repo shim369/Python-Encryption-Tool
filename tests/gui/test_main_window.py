@@ -10,6 +10,7 @@ import pytest
 from encryption_tool.gui import motion
 from encryption_tool.gui.main_window import EncryptionGui
 from encryption_tool.i18n import ENGLISH, Language
+from encryption_tool.services.settings_service import SettingsService
 
 HEADINGS = (
     "ファイルを選んでください",
@@ -32,11 +33,17 @@ HEADINGS = (
 
 
 @pytest.fixture
-def app(monkeypatch: pytest.MonkeyPatch) -> Iterator[EncryptionGui]:
+def settings(tmp_path_factory: pytest.TempPathFactory) -> SettingsService:
+    """実際の設定を書き換えないよう、一時フォルダに保存する"""
+    return SettingsService(tmp_path_factory.mktemp("settings") / "settings.json")
+
+
+@pytest.fixture
+def app(monkeypatch: pytest.MonkeyPatch, settings: SettingsService) -> Iterator[EncryptionGui]:
     monkeypatch.setattr(motion, "DURATION_MS", 200)
     monkeypatch.setattr(motion, "REFUSAL_MS", 200)
     try:
-        window = EncryptionGui()
+        window = EncryptionGui(settings=settings)
     except tk.TclError:
         pytest.skip("ディスプレイがありません")
     yield window
@@ -164,3 +171,15 @@ def test_english_words_fit_without_being_shortened(app: EncryptionGui) -> None:
     for heading in HEADINGS:
         app.scene.set_words(ENGLISH[heading], "")
         assert app.scene._texts["heading"] == ENGLISH[heading]
+
+
+def test_selected_language_is_used_at_the_next_launch(app: EncryptionGui, settings: SettingsService) -> None:
+    app.language_switch._buttons_dict[Language.EN.value].invoke()
+    assert app._language is Language.EN
+
+    relaunched = EncryptionGui(settings=settings)
+    try:
+        assert relaunched.scene._texts["heading"] == "Choose a file"
+        assert relaunched.language_switch.get() == Language.EN.value
+    finally:
+        relaunched.destroy()

@@ -18,6 +18,7 @@ from encryption_tool.models.preview import Preview
 from encryption_tool.services.cipher_service import CipherService
 from encryption_tool.services.file_service import FileService
 from encryption_tool.services.preview_service import PreviewService
+from encryption_tool.services.settings_service import SettingsService
 from encryption_tool.utils.decorators import log_action
 from encryption_tool.utils.logger import get_logger, setup_logger
 
@@ -40,14 +41,16 @@ class _Done:
 
 
 class EncryptionGui(ctk.CTk):  # type: ignore[misc]
-    def __init__(self, language: Language = Language.JA) -> None:
+    def __init__(self, language: Language | None = None, settings: SettingsService | None = None) -> None:
+        """language を渡さなければ、前回選んだ言語で始める"""
         super().__init__()
         self.cipher_service = CipherService()
         self.file_service = FileService(self.cipher_service)
         self.preview_service = PreviewService(self.file_service)
 
         self._target: Path | None = None
-        self._language = language
+        self._settings = settings or SettingsService()
+        self._language = language or self._settings.load_language()
         self._preview = self._empty_preview()
         self._preview_source: Path | None = None  # 錠の窓に中身を出しているファイル
         self._words: tuple[Text, tuple[Text, ...]] = (Text(""), ())
@@ -165,6 +168,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
     # =====================================================================
     def _on_language_selected(self, name: str) -> None:
         self.set_language(Language(name))
+        self._settings.save_language(self._language)
 
     def set_language(self, language: Language) -> None:
         """画面に出ている文言を、状態を変えずに別の言語で出し直す"""

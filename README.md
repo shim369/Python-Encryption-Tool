@@ -15,7 +15,7 @@ An animated key and padlock show what is happening: your password cuts the key, 
 | **Locked** | **Wrong password** |
 | ![Closed padlock showing ciphertext](docs/images/locked-en.png) | ![Key stuck in the lock because the pins do not line up](docs/images/refused-en.png) |
 
-The switch at the top right changes the language between Japanese and English at any time, except while a file is being processed. The app starts in Japanese.
+The switch at the top right changes the language between Japanese and English at any time, except while a file is being processed. Your choice is remembered the next time you open the app. The first launch is in Japanese.
 
 The lists shown are fictional and are included in [samples/](samples/).
 
@@ -53,7 +53,7 @@ uv sync
 uv run encryption-tool
 ```
 
-No `.env` file or other configuration is needed.
+No `.env` file or other configuration is needed. The app saves only the chosen language, in `python-encryption-tool/settings.json` under your user settings folder (`~/Library/Application Support` on macOS, `%APPDATA%` on Windows, `~/.config` on Linux).
 
 ## Architecture
 
@@ -70,12 +70,14 @@ flowchart LR
     preview["preview_service.py<br>text in the lock window"]
     cipher["cipher_service.py<br>Fernet"]
     hasher["crypto_hasher.py<br>salt and key derivation"]
+    settings["settings_service.py<br>remembers the language"]
   end
   window --> scene
   window --> motion
   window --> i18n
   window --> file
   window --> preview
+  window --> settings
   file --> cipher --> hasher
 ```
 
@@ -101,7 +103,6 @@ To add on-screen text, write it in Japanese in the code and add its English vers
 ## Limitations
 
 - Each file is read into memory whole, so files of several gigabytes are not practical.
-- The language choice is not remembered after you close the app.
 
 ## License
 

@@ -15,7 +15,7 @@
 | **鍵をかけたあと** | **違うパスワード** |
 | ![閉じた錠に暗号文が見えている](docs/images/locked-ja.png) | ![ピンがそろわず、鍵が回らない](docs/images/refused-ja.png) |
 
-右上のボタンで、日本語と英語をいつでも切り替えられます(ファイルの処理中を除く)。起動時は日本語です。
+右上のボタンで、日本語と英語をいつでも切り替えられます(ファイルの処理中を除く)。選んだ言語は次回の起動時にも使います。初回は日本語です。
 
 画面の名簿は架空のデータで、[samples/](samples/) に入っています。
 
@@ -53,7 +53,7 @@ uv sync
 uv run encryption-tool
 ```
 
-`.env` などの設定ファイルは不要です。
+`.env` などの設定ファイルを用意する必要はありません。アプリが保存するのは選んだ言語だけで、ユーザー設定フォルダ(macOS は `~/Library/Application Support`、Windows は `%APPDATA%`、Linux は `~/.config`)の `python-encryption-tool/settings.json` に書きます。
 
 ## 構成
 
@@ -70,12 +70,14 @@ flowchart LR
     preview["preview_service.py<br>錠の窓に出す文字"]
     cipher["cipher_service.py<br>Fernet"]
     hasher["crypto_hasher.py<br>ソルトと鍵の導出"]
+    settings["settings_service.py<br>言語の保存"]
   end
   window --> scene
   window --> motion
   window --> i18n
   window --> file
   window --> preview
+  window --> settings
   file --> cipher --> hasher
 ```
 
@@ -101,7 +103,6 @@ CI でも、プッシュとプルリクエストのたびに同じ確認をし�
 ## 制限
 
 - ファイル全体をメモリに読み込むため、数 GB のファイルには向かない
-- 選んだ言語は、アプリを閉じると元に戻る
 
 ## ライセンス
 

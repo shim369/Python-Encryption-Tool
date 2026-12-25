@@ -7,6 +7,7 @@ from tkinter import font as tkfont
 
 from encryption_tool.gui import key_shape, theme
 from encryption_tool.gui.motion import Pose, clamp, ease
+from encryption_tool.i18n import Language, Text
 
 COLUMNS = 16
 ROWS = 4
@@ -33,7 +34,7 @@ def _circle(cx: float, cy: float, radius: float, squash: float, steps: int = 48)
 
 
 class LockScene(tk.Canvas):
-    def __init__(self, master: tk.Misc, scale: float, heading_family: str, body_family: str) -> None:
+    def __init__(self, master: tk.Misc, scale: float, heading_family: str, body_family: str, language: Language) -> None:
         super().__init__(
             master,
             width=round(theme.WIDTH * scale),
@@ -43,6 +44,7 @@ class LockScene(tk.Canvas):
             borderwidth=0,
         )
         self._scale_factor = scale
+        self._language = language
         self._heading_font = self._font(heading_family, 35, "bold")
         self._sub_font = self._font(body_family, 16)
         self._label_font = self._font(body_family, 15, "bold")
@@ -66,6 +68,10 @@ class LockScene(tk.Canvas):
         self._write("heading", heading, 58, self._heading_font, 440)
         self._write("sub", sub, 116, self._sub_font, 440)
 
+    def set_language(self, language: Language) -> None:
+        self._language = language
+        self._write_label()
+
     def set_contents(self, plain: tuple[str, ...], cipher: tuple[str, ...]) -> None:
         self._plain, self._cipher = plain, cipher
 
@@ -83,14 +89,14 @@ class LockScene(tk.Canvas):
         self._draw_shackle(pose)
         self._draw_cells(pose.scramble)
         self._draw_key(pose)
-        self.itemconfigure("plate", text="施錠中" if pose.shackle >= 0.5 else "解錠中")
+        self.itemconfigure("plate", text=Text("施錠中" if pose.shackle >= 0.5 else "解錠中").render(self._language))
 
     # =====================================================================
     # 組み立て（重なりの順に作る）
     # =====================================================================
     def _build(self) -> None:
         self.create_oval(0, 0, 0, 0, fill=theme.NIGHT, outline="", tags="night", state="hidden")
-        self._write("label", "パスワード（鍵の形が変わります）", 186, self._label_font, 440)
+        self._write_label()
 
         for tag, color, width in (
             ("shackle_edge", theme.STEEL_EDGE, 38),
@@ -111,16 +117,19 @@ class LockScene(tk.Canvas):
             tags="lock",
         )
         self._box(458, 194, 882, 354, 12, theme.SILVER)
+        cell_lift = theme.text_lift(self._cell_font)
         for index in range(ROWS * COLUMNS):
             row, column = divmod(index, COLUMNS)
             x, y = _GRID_X + column * _CELL_WIDTH, _GRID_Y + row * _CELL_HEIGHT
             corners = self._flat([(x, y), (x + _CELL_WIDTH, y + _CELL_HEIGHT)])
             self.create_rectangle(*corners, fill=theme.PAPER, outline=theme.PAPER_RULE, tags=("lock", f"cell{index}"))
-            center = self._flat([(x + _CELL_WIDTH / 2, y + _CELL_HEIGHT / 2)])
-            self.create_text(*center, font=self._cell_font, fill=theme.INK, tags=("lock", f"char{index}"))
+            center_x, center_y = self._flat([(x + _CELL_WIDTH / 2, y + _CELL_HEIGHT / 2)])
+            self.create_text(center_x, center_y - cell_lift, font=self._cell_font, fill=theme.INK, tags=("lock", f"char{index}"))
 
         self._box(434, 362, 708, 448, 10, theme.RECESS)
-        self.create_text(*self._flat([(802, 405)]), font=self._plate_font, fill="#FFFFFF", text="解錠中", tags=("lock", "plate"))
+        plate_x, plate_y = self._flat([(802, 405)])
+        plate_y -= theme.text_lift(self._plate_font)
+        self.create_text(plate_x, plate_y, font=self._plate_font, fill="#FFFFFF", tags=("lock", "plate"))
 
         for index in range(key_shape.TEETH):
             self.create_line(0, 0, 0, 0, fill=theme.STEEL_EDGE, width=1.6 * self._scale_factor, tags=f"spring{index}")
@@ -223,6 +232,9 @@ class LockScene(tk.Canvas):
     # =====================================================================
     # 文字。背景が暗くなるのに合わせて一文字ずつ色を替える
     # =====================================================================
+    def _write_label(self) -> None:
+        self._write("label", Text("パスワード（鍵の形が変わります）").render(self._language), 186, self._label_font, 440)
+
     def _write(self, name: str, text: str, top: float, font: tkfont.Font, width: float) -> None:
         text = self._shorten(text, font, width)
         if self._texts.get(name) == text:

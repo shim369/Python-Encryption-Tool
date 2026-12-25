@@ -9,6 +9,26 @@ import pytest
 
 from encryption_tool.gui import motion
 from encryption_tool.gui.main_window import EncryptionGui
+from encryption_tool.i18n import ENGLISH, Language
+
+HEADINGS = (
+    "ファイルを選んでください",
+    "まだ誰でも読めます",
+    "鍵がないと読めません",
+    "読み込めませんでした",
+    "もう鍵がかかっています",
+    "暗号化したファイルがありません",
+    "鍵を確かめています",
+    "パスワードが空です",
+    "この鍵では開きません",
+    "暗号化できませんでした",
+    "復号できませんでした",
+    "鍵を差し込んでいます",
+    "鍵を抜いています",
+    "鍵を回しています",
+    "文字を暗号に変えています",
+    "文字を元に戻しています",
+)
 
 
 @pytest.fixture
@@ -93,3 +113,54 @@ def test_file_removed_before_encryption(app: EncryptionGui, tmp_path: Path) -> N
     path.unlink()
     assert press(app, "encrypt_button", "pw") == "暗号化できませんでした"
     assert app._progress == 0.0
+
+
+def test_language_switch_keeps_the_state(app: EncryptionGui, tmp_path: Path) -> None:
+    source = tmp_path / "a.txt"
+    source.write_text("secret")
+    app.open_target(source)
+    press(app, "encrypt_button", "pw")
+
+    app.set_language(Language.EN)
+    assert app.scene._texts["heading"] == "Needs the key to read"
+    assert app.scene._texts["label"] == "Password (shapes the key)"
+    assert app.decrypt_button.cget("text") == "Unlock (decrypt)"
+    assert app.password_entry.get() == "pw"
+    assert app._progress == 1.0
+
+    assert press(app, "decrypt_button", "wrong") == "This key does not fit"
+    app.set_language(Language.JA)
+    assert app.scene._texts["heading"] == "この鍵では開きません"
+
+
+def test_language_switch_translates_the_lock_window(app: EncryptionGui, tmp_path: Path) -> None:
+    app.set_language(Language.EN)
+    assert app._preview.lines[0] == "File contents"
+    (tmp_path / "a.txt").write_text("a")
+    app.open_target(tmp_path)
+    assert app._preview.lines[1] == "Files: 1"
+    app.set_language(Language.JA)
+    assert app._preview.lines[1] == "1件のファイル"
+
+
+def test_language_is_fixed_while_working(app: EncryptionGui, tmp_path: Path) -> None:
+    source = tmp_path / "a.txt"
+    source.write_text("a")
+    app.open_target(source)
+    app.password_entry.insert(0, "pw")
+    app.encrypt_button.invoke()
+    app.set_language(Language.EN)
+    assert app._language is Language.JA
+    wait(app, lambda: not app._busy)
+
+
+def test_english_words_fit_without_being_shortened(app: EncryptionGui) -> None:
+    app.set_language(Language.EN)
+    for source, english in ENGLISH.items():
+        if "{" in source:
+            continue
+        app.scene.set_words("", english)
+        assert app.scene._texts["sub"] == english
+    for heading in HEADINGS:
+        app.scene.set_words(ENGLISH[heading], "")
+        assert app.scene._texts["heading"] == ENGLISH[heading]

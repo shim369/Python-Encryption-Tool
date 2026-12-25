@@ -1,6 +1,7 @@
 from itertools import islice
 from pathlib import Path
 
+from encryption_tool.i18n import Language, Text
 from encryption_tool.models.encrypted_header import EncryptedHeader
 from encryption_tool.models.preview import Preview
 from encryption_tool.services.file_service import FileService, is_encrypted_name
@@ -32,15 +33,15 @@ class PreviewService:
     def __init__(self, file_service: FileService) -> None:
         self._file_service = file_service
 
-    def build(self, target: Path) -> Preview:
+    def build(self, target: Path, language: Language = Language.JA) -> Preview:
         if target.is_dir():
-            return self._folder(target)
+            return self._folder(target, language)
         locked = is_encrypted_name(target)
         with target.open("rb") as file:
             head = file.read(_HEAD_BYTES)
         if locked:
             return Preview(self.cipher_lines(head), locked=True)
-        return Preview(self._plain_lines(target, head), locked=False)
+        return Preview(self._plain_lines(target, head, language), locked=False)
 
     @staticmethod
     def cipher_lines(blob: bytes) -> tuple[str, ...]:
@@ -52,23 +53,27 @@ class PreviewService:
         text = token[: COLUMNS * ROWS].decode("ascii", errors="replace").ljust(COLUMNS * ROWS, "=")
         return tuple(text[row * COLUMNS : (row + 1) * COLUMNS] for row in range(ROWS))
 
-    def _folder(self, target: Path) -> Preview:
+    def _folder(self, target: Path, language: Language) -> Preview:
         files = list(islice(self._file_service.scan_dir(target), _MAX_COUNT))
         encrypted = [path for path in files if is_encrypted_name(path)]
         if files and len(encrypted) == len(files):
             with encrypted[0].open("rb") as file:
                 return Preview(self.cipher_lines(file.read(_HEAD_BYTES)), locked=True)
         names = [path.name for path in sorted(files) if not is_encrypted_name(path)]
-        count = f"{len(files)}件以上" if len(files) == _MAX_COUNT else f"{len(names)}件のファイル"
-        return Preview(self._pad([target.name, count, *names]), locked=False)
+        if len(files) == _MAX_COUNT:
+            count = Text("{count}件以上", count=len(files))
+        else:
+            count = Text("{count}件のファイル", count=len(names))
+        return Preview(self._pad([target.name, count.render(language), *names]), locked=False)
 
-    def _plain_lines(self, target: Path, head: bytes) -> tuple[str, ...]:
+    def _plain_lines(self, target: Path, head: bytes, language: Language) -> tuple[str, ...]:
         text = self._decode(head)
         if text is None:
             kind = target.suffix.removeprefix(".").upper()
-            return self._pad([target.name, f"{kind}ファイル" if kind else "ファイル", format_size(target.stat().st_size)])
+            label = Text("{kind}ファイル", kind=kind) if kind else Text("ファイル")
+            return self._pad([target.name, label.render(language), format_size(target.stat().st_size)])
         body = [line for line in text.splitlines() if line.strip()]
-        return self._pad([target.name, *(body or ["（空のファイル）"])])
+        return self._pad([target.name, *(body or [Text("（空のファイル）").render(language)])])
 
     @staticmethod
     def _decode(head: bytes) -> str | None:

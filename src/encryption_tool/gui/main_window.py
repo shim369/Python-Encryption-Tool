@@ -12,6 +12,7 @@ import customtkinter as ctk
 from encryption_tool.gui import motion, theme
 from encryption_tool.gui.key_shape import cut_key
 from encryption_tool.gui.lock_scene import LockScene
+from encryption_tool.i18n import Language, Text, verbatim
 from encryption_tool.models.batch_report import BatchReport
 from encryption_tool.models.preview import Preview
 from encryption_tool.services.cipher_service import CipherService
@@ -27,7 +28,6 @@ logger = get_logger(__name__)
 ctk.set_appearance_mode("Light")
 
 _FRAME_MS = 16
-_EMPTY = Preview(("ここにファイルの", "中身が出ます", "", ""), locked=False)
 
 
 @dataclass(frozen=True)
@@ -40,21 +40,24 @@ class _Done:
 
 
 class EncryptionGui(ctk.CTk):  # type: ignore[misc]
-    def __init__(self) -> None:
+    def __init__(self, language: Language = Language.JA) -> None:
         super().__init__()
         self.cipher_service = CipherService()
         self.file_service = FileService(self.cipher_service)
         self.preview_service = PreviewService(self.file_service)
 
         self._target: Path | None = None
-        self._preview = _EMPTY
+        self._language = language
+        self._preview = self._empty_preview()
+        self._preview_source: Path | None = None  # 錠の窓に中身を出しているファイル
+        self._words: tuple[Text, tuple[Text, ...]] = (Text(""), ())
         self._secret = os.urandom(16)
         self._lock_teeth = cut_key("", self._secret)
 
         self._progress = 0.0  # 0 = 開いている、1 = 閉まっている
         self._refusal: float | None = None
         self._cipher: tuple[str, ...] = ("",) * 4  # 暗号化でできた .enc の先頭
-        self._counter = ""  # フォルダを処理しているときの件数
+        self._counter: Text | None = None  # フォルダを処理しているときの件数
         self._messages: queue.SimpleQueue[_Done | tuple[int, int]] = queue.SimpleQueue()
         self._waiting = False  # 裏側の処理が終わるのを待っている
         self._busy = False
@@ -64,7 +67,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         self.resizable(False, False)
         self.configure(fg_color=theme.TRAY)
         self._build()
-        self._show_idle("ファイルを選んでください", "鍵をかけると、中身が暗号に変わります")
+        self._show_idle(Text("ファイルを選んでください"), Text("鍵をかけると、中身が暗号に変わります"))
 
     # =====================================================================
     # 画面の組み立て
@@ -73,7 +76,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         installed = set(font.families(self))
         body = theme.body_family(installed)
         scale = float(ctk.ScalingTracker.get_window_scaling(self))
-        self.scene = LockScene(self, scale, theme.heading_family(installed), body)
+        self.scene = LockScene(self, scale, theme.heading_family(installed), body, self._language)
         self.scene.pack(side="top")
 
         self.password_entry = ctk.CTkEntry(
@@ -93,6 +96,25 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         self.password_entry.bind("<KeyRelease>", self._on_password_typed)
         self.password_entry.bind("<Return>", self._on_return)
 
+        self.language_switch = ctk.CTkSegmentedButton(
+            self.scene,
+            values=[language.value for language in Language],
+            command=self._on_language_selected,
+            height=38,
+            corner_radius=8,
+            border_width=2,
+            bg_color=theme.DAY,
+            fg_color=theme.SILVER,
+            selected_color=theme.YELLOW,
+            selected_hover_color=theme.YELLOW,
+            unselected_color=theme.PAPER,
+            unselected_hover_color=theme.QUIET_HOVER,
+            text_color=theme.INK,
+            text_color_disabled=theme.INK,
+            font=(body, 13, "bold"),
+        )
+        self.scene.create_window((theme.WIDTH - 20) * scale, 20 * scale, window=self.language_switch, anchor="ne")
+
         tray = ctk.CTkFrame(self, width=theme.WIDTH, height=theme.TRAY_HEIGHT, fg_color=theme.TRAY, corner_radius=0)
         tray.pack(side="top", fill="both", expand=True)
         self.file_label = ctk.CTkLabel(
@@ -100,10 +122,10 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         )
         self.file_label.place(x=40, y=30)
 
-        def quiet(text: str, command: Callable[[], None]) -> ctk.CTkButton:
+        def quiet(command: Callable[[], None]) -> ctk.CTkButton:
             return ctk.CTkButton(
                 tray,
-                text=text,
+                text="",
                 command=command,
                 width=140,
                 height=48,
@@ -115,10 +137,10 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
                 font=(body, 15, "bold"),
             )
 
-        def action(text: str, command: Callable[[], None], width: int) -> ctk.CTkButton:
+        def action(command: Callable[[], None], width: int) -> ctk.CTkButton:
             return ctk.CTkButton(
                 tray,
-                text=text,
+                text="",
                 command=command,
                 width=width,
                 height=62,
@@ -128,24 +150,79 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
                 font=(body, 17, "bold"),
             )
 
-        self.file_button = quiet("ファイルを選ぶ", self._select_file)
+        self.file_button = quiet(self._select_file)
         self.file_button.place(x=40, y=72)
-        self.folder_button = quiet("フォルダを選ぶ", self._select_folder)
+        self.folder_button = quiet(self._select_folder)
         self.folder_button.place(x=188, y=72)
-        self.decrypt_button = action("鍵を開ける（復号）", self._on_decrypt, 220)
+        self.decrypt_button = action(self._on_decrypt, 220)
         self.decrypt_button.place(x=452, y=51)
-        self.encrypt_button = action("鍵をかける（暗号化）", self._on_encrypt, 236)
+        self.encrypt_button = action(self._on_encrypt, 236)
         self.encrypt_button.place(x=684, y=51)
+        self._label_widgets()
+
+    # =====================================================================
+    # 言語
+    # =====================================================================
+    def _on_language_selected(self, name: str) -> None:
+        self.set_language(Language(name))
+
+    def set_language(self, language: Language) -> None:
+        """画面に出ている文言を、状態を変えずに別の言語で出し直す"""
+        if self._busy:
+            return
+        self._language = language
+        self.scene.set_language(language)
+        self._label_widgets()
+        self._translate_preview()
+        self._show_idle(self._words[0], *self._words[1])
+
+    def _label_widgets(self) -> None:
+        self.language_switch.set(self._language.value)
+        for button, source in (
+            (self.file_button, "ファイルを選ぶ"),
+            (self.folder_button, "フォルダを選ぶ"),
+            (self.decrypt_button, "鍵を開ける（復号）"),
+            (self.encrypt_button, "鍵をかける（暗号化）"),
+        ):
+            button.configure(text=self._t(source))
+            self._center_label(button)
+        for button in self.language_switch._buttons_dict.values():
+            self._center_label(button)
+
+    @staticmethod
+    def _center_label(button: ctk.CTkButton) -> None:
+        """CustomTkinter は行の中央をそろえるので、字面が中央に来るように下の余白を足す"""
+        label = button._text_label
+        lift = theme.text_lift(font.Font(font=label.cget("font")))
+        label.grid_configure(pady=(0, 2 * lift))
+
+    def _translate_preview(self) -> None:
+        """「2件のファイル」のように、錠の窓にも訳す行がある"""
+        if self._target is None:
+            self._preview = self._empty_preview()
+        elif self._preview_source is not None and not self._preview.locked:
+            try:
+                preview = self.preview_service.build(self._preview_source, self._language)
+            except OSError:
+                return  # 元のファイルが消されていれば、今の表示のままにする
+            if not preview.locked:
+                self._preview = preview
+
+    def _empty_preview(self) -> Preview:
+        return Preview((self._t("ここにファイルの"), self._t("中身が出ます"), "", ""), locked=False)
+
+    def _t(self, source: str) -> str:
+        return Text(source).render(self._language)
 
     # =====================================================================
     # 対象とパスワード
     # =====================================================================
     def _select_file(self) -> None:
-        if path := filedialog.askopenfilename(parent=self, title="ファイルを選ぶ"):
+        if path := filedialog.askopenfilename(parent=self, title=self._t("ファイルを選ぶ")):
             self.open_target(Path(path))
 
     def _select_folder(self) -> None:
-        if path := filedialog.askdirectory(parent=self, title="フォルダを選ぶ"):
+        if path := filedialog.askdirectory(parent=self, title=self._t("フォルダを選ぶ")):
             self.open_target(Path(path))
 
     def open_target(self, target: Path) -> None:
@@ -153,20 +230,20 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         if self._busy:
             return
         try:
-            preview = self.preview_service.build(target)
+            preview = self.preview_service.build(target, self._language)
         except OSError as error:
             logger.error("読み込みに失敗: %s", error)
-            self._show_idle("読み込めませんでした", str(error.strerror or error))
+            self._show_idle(Text("読み込めませんでした"), verbatim(str(error.strerror or error)))
             return
         logger.info("対象を選択: %s", target)
-        self._target, self._preview = target, preview
+        self._target, self._preview, self._preview_source = target, preview, target
         self._progress = 1.0 if preview.locked else 0.0
         # 前からあるファイルの鍵の形は分からないので、手元の鍵とは合わない形にしておく
         self._lock_teeth = cut_key(os.urandom(8).hex(), self._secret)
         if preview.locked:
-            self._show_idle("鍵がないと読めません", "パスワードを入れて、鍵を開けてください")
+            self._show_idle(Text("鍵がないと読めません"), Text("パスワードを入れて、鍵を開けてください"))
         else:
-            self._show_idle("まだ誰でも読めます", "鍵をかけると、中身が暗号に変わります")
+            self._show_idle(Text("まだ誰でも読めます"), Text("鍵をかけると、中身が暗号に変わります"))
 
     def _on_password_typed(self, _event: object) -> None:
         if not self._busy:
@@ -189,7 +266,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
             return
         target, password = ready
         if self._progress == 1.0:
-            self.scene.set_words("もう鍵がかかっています", "別のファイルを選ぶか、鍵を開けてください")
+            self._say(Text("もう鍵がかかっています"), Text("別のファイルを選ぶか、鍵を開けてください"))
             return
         self._lock_teeth = cut_key(password, self._secret)
         self._start(True, lambda: self.file_service.encrypt_path(target, password, self._report_progress))
@@ -203,13 +280,13 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
             return
         target, password = ready
         if target.is_dir() and not self.file_service.encrypted_files(target):
-            self.scene.set_words("暗号化したファイルがありません", "フォルダの中に .enc が見つかりませんでした")
+            self._say(Text("暗号化したファイルがありません"), Text("フォルダの中に .enc が見つかりませんでした"))
             return
         if self._progress == 0.0:
             # 開いた錠から始めるときは、閉じた状態で見せる暗号文を先に用意する
             self._load_cipher(self.file_service.encrypted_files(target)[0] if target.is_dir() else target)
         # 鍵が合うかどうかは処理してみないと分からないので、結果が出てから鍵を動かす
-        self.scene.set_words("鍵を確かめています", target.name)
+        self._say(Text("鍵を確かめています"), verbatim(target.name))
         self._start(False, lambda: self.file_service.decrypt_path(target, password, self._report_progress))
         self._wait_for_decrypt()
 
@@ -217,11 +294,11 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         if self._busy:
             return None
         if self._target is None:
-            self.scene.set_words("ファイルを選んでください", "左下のボタンから、ファイルかフォルダを選べます")
+            self._say(Text("ファイルを選んでください"), Text("左下のボタンから、ファイルかフォルダを選べます"))
             return None
         password = self.password_entry.get()
         if not password:
-            self.scene.set_words("パスワードが空です", "入力すると、鍵の形が決まります")
+            self._say(Text("パスワードが空です"), Text("入力すると、鍵の形が決まります"))
             self.password_entry.focus_set()
             return None
         return self._target, password
@@ -253,7 +330,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
                 return message
             done, total = message
             if total > 1:
-                self._counter = f"{done} / {total} 件"
+                self._counter = Text("{done} / {total} 件", done=done, total=total)
         return None
 
     # =====================================================================
@@ -262,7 +339,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
     def _animate(self, goal: float, done: _Done | None = None) -> None:
         """goal まで動かす。暗号化のときは、処理が終わるまで鍵を回したところで待つ"""
         locking = goal == 1.0
-        self._counter = ""
+        self._counter = None
         last = time.perf_counter()
         result = done
 
@@ -281,7 +358,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
             if self._progress == goal and result is not None:
                 self._finish(result)
                 return
-            self.scene.set_words(motion.step_label(self._progress, locking), self._counter or self._name())
+            self._say(Text(motion.step_label(self._progress, locking)), self._counter or verbatim(self._name()))
             self._draw()
             self.after(_FRAME_MS, step)
 
@@ -292,7 +369,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         if done.report is None or not done.report.succeeded:
             self._progress = 0.0
             self._set_busy(False)
-            self._show_idle("暗号化できませんでした", self._reason(done))
+            self._show_idle(Text("暗号化できませんでした"), self._reason(done))
             return False
         output = done.report.succeeded[0].output
         if output is not None:
@@ -300,11 +377,11 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         return True
 
     def _wait_for_decrypt(self) -> None:
-        self._counter = ""
+        self._counter = None
         done = self._receive()
         if done is None:
             if self._counter:
-                self.scene.set_words("鍵を確かめています", self._counter)
+                self._say(Text("鍵を確かめています"), self._counter)
             self.after(_FRAME_MS, self._wait_for_decrypt)
             return
         if done.report is None or not done.report.succeeded:
@@ -312,13 +389,14 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
                 self._refuse()
                 return
             self._set_busy(False)
-            self._show_idle("復号できませんでした", self._reason(done))
+            self._show_idle(Text("復号できませんでした"), self._reason(done))
             return
         output = done.report.succeeded[0].output
         shown = self._target if self._target is not None and self._target.is_dir() else output
         if shown is not None:
             cipher = self._cipher_lines()
-            plain = self.preview_service.build(output if shown.is_dir() and output is not None else shown)
+            self._preview_source = output if shown.is_dir() and output is not None else shown
+            plain = self.preview_service.build(self._preview_source, self._language)
             self._preview = Preview(plain.lines, locked=False)
             self._cipher = cipher
         self._lock_teeth = cut_key(self.password_entry.get(), self._secret)
@@ -340,7 +418,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
                 self.password_entry.focus_set()
                 return
             if self._refusal > 0.3:
-                self.scene.set_words("この鍵では開きません", "パスワードが違います。入力し直してください")
+                self._say(Text("この鍵では開きません"), Text("パスワードが違います。入力し直してください"))
             self._draw()
             self.after(_FRAME_MS, step)
 
@@ -355,21 +433,27 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         if not self._target.is_dir() and (output := report.succeeded[0].output) is not None:
             self._target = output
         if len(report.outcomes) == 1:
-            sub = f"出力: {self._target.name if not self._target.is_dir() else Path(str(report.succeeded[0].output)).name}"
+            name = self._target.name if not self._target.is_dir() else Path(str(report.succeeded[0].output)).name
+            sub = [Text("出力: {name}", name=name)]
         else:
-            sub = f"{len(report.succeeded)}件を{'暗号化' if done.locking else '復号'}しました"
+            source = "{count}件を暗号化しました" if done.locking else "{count}件を復号しました"
+            sub = [Text(source, count=len(report.succeeded))]
         if report.failed:
-            sub += f"（{len(report.failed)}件は失敗。詳しくはログへ）"
+            sub.append(Text("（{count}件は失敗。詳しくはログへ）", count=len(report.failed)))
         elif done.locking:
-            sub += "（元のファイルは残っています）"
-        self._show_idle("鍵がないと読めません" if done.locking else "まだ誰でも読めます", sub)
+            sub.append(Text("（元のファイルは残っています）"))
+        self._show_idle(Text("鍵がないと読めません" if done.locking else "まだ誰でも読めます"), *sub)
 
     # =====================================================================
     # 表示
     # =====================================================================
-    def _show_idle(self, heading: str, sub: str) -> None:
-        self.scene.set_words(heading, sub)
-        self.file_label.configure(text=self._name() or "まだ選んでいません")
+    def _say(self, heading: Text, *sub: Text) -> None:
+        self._words = (heading, sub)
+        self.scene.set_words(heading.render(self._language), "".join(part.render(self._language) for part in sub))
+
+    def _show_idle(self, heading: Text, *sub: Text) -> None:
+        self._say(heading, *sub)
+        self.file_label.configure(text=self._name() or self._t("まだ選んでいません"))
         self._draw()
 
     def _name(self) -> str:
@@ -379,12 +463,12 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         return name if len(name) <= 24 else f"{name[:12]}…{name[-11:]}"
 
     @staticmethod
-    def _reason(done: _Done) -> str:
+    def _reason(done: _Done) -> Text:
         if done.report is None:
-            return done.error or ""
+            return Text(done.error or "")
         if not done.report.outcomes:
-            return "対象のファイルがありません"
-        return done.report.outcomes[0].error or ""
+            return Text("対象のファイルがありません")
+        return Text(done.report.outcomes[0].error or "")
 
     def _cipher_lines(self) -> tuple[str, ...]:
         return self._preview.lines if self._preview.locked else self._cipher
@@ -402,6 +486,7 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         self.scene.set_teeth(cut_key(self.password_entry.get(), self._secret), self._lock_teeth)
         self.scene.draw(motion.pose_at(self._progress, self._refusal))
         self.password_entry.configure(bg_color=theme.NIGHT if self.scene.is_dark_at(210, 243) else theme.DAY)
+        self.language_switch.configure(bg_color=theme.NIGHT if self.scene.is_dark_at(880, 35) else theme.DAY)
         self._highlight(self.decrypt_button, self._progress >= motion.SHUT)
         self._highlight(self.encrypt_button, self._progress < motion.SHUT)
 
@@ -417,5 +502,12 @@ class EncryptionGui(ctk.CTk):  # type: ignore[misc]
         """処理中は、対象やパスワードが途中で変わらないようにする"""
         self._busy = busy
         state = "disabled" if busy else "normal"
-        for widget in (self.password_entry, self.file_button, self.folder_button, self.decrypt_button, self.encrypt_button):
+        for widget in (
+            self.password_entry,
+            self.file_button,
+            self.folder_button,
+            self.decrypt_button,
+            self.encrypt_button,
+            self.language_switch,
+        ):
             widget.configure(state=state)

@@ -1,6 +1,7 @@
 """配色「紺と銀」と寸法。画面の色はすべてここで決める。"""
 
 from collections.abc import Collection
+from tkinter import font as tkfont
 from typing import Final
 
 WIDTH: Final = 960
@@ -48,3 +49,14 @@ def heading_family(installed: Collection[str]) -> str:
 
 def body_family(installed: Collection[str]) -> str:
     return _pick(_SANS, installed)
+
+
+def text_lift(font: tkfont.Font) -> int:
+    """文字を上下の中央に見せるために、持ち上げるピクセル数。
+
+    ヒラギノのように行の上側に余白が多いフォントは、行を中央に置くと字面が下に寄る。
+    字面の中心は、ベースラインから文字の大きさの 0.38 倍だけ上にあるとみなす。
+    """
+    metrics = font.metrics()
+    glyph_center = metrics["ascent"] - 0.38 * abs(font.cget("size"))
+    return max(0, round(glyph_center - metrics["linespace"] / 2))

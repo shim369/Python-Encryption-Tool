@@ -112,7 +112,7 @@ def test_missing_file_is_reported(service: FileService, tmp_path: Path) -> None:
 
 
 def test_legacy_file_can_still_be_decrypted(service: FileService, tmp_path: Path) -> None:
-    """v0.1.0 で作った .enc（パスワードを空白で32文字に埋めた鍵）を復号できる"""
+    """v1.0.0 で作った .enc（パスワードを空白で32文字に埋めた鍵）を復号できる"""
     legacy_key = base64.urlsafe_b64encode("himitsu".ljust(32)[:32].encode("utf-8"))
     encrypted = make(tmp_path / "old.txt.enc", Fernet(legacy_key).encrypt(b"legacy"))
 

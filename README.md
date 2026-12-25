@@ -24,7 +24,7 @@ The lists shown are fictional and are included in [samples/](samples/).
 - **Files and folders:** encrypt or decrypt one file, or everything in a folder including subfolders. If one file fails, the rest still run, and the app reports how many failed.
 - **Your files are never overwritten:** the original stays after encryption. If a name is taken, a number is added, as in `list (1).csv`.
 - **Responsive window:** encryption runs on a separate thread.
-- **Works with older files:** `.enc` files made with v0.1.0 can still be decrypted.
+- **Works with older files:** `.enc` files made with v1.0.0 can still be decrypted.
 - **Japanese and English UI**
 
 ## Security

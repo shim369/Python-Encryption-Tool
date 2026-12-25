@@ -59,7 +59,7 @@ class CryptoHasher:
 
     @staticmethod
     def derive_legacy_key(password: str) -> bytes:
-        """旧バージョン（v0.1.0）の鍵を再現する。古い .enc を復号するときだけ使う。"""
+        """旧バージョン（v1.0.0）の鍵を再現する。古い .enc を復号するときだけ使う。"""
         return base64.urlsafe_b64encode(password.ljust(32)[:32].encode("utf-8"))
 
     def stretch_password(self, password: str, salt: bytes) -> HashResultStr:

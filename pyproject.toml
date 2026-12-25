@@ -1,6 +1,6 @@
 [project]
 name = "python-encryption-tool"
-version = "0.2.0"
+version = "2.0.0"
 description = "A secure file encryption tool equipped with modern cryptographic features and a robust layered architecture."
 readme = "README.md"
 requires-python = ">=3.13"

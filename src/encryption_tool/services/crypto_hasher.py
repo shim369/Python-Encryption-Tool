@@ -1,7 +1,12 @@
+import base64
 import hashlib
 import os
+import unicodedata
 from pathlib import Path
 from typing import Self, TypedDict
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 # =====================================================================
 # 1. Python 3.12+ の type 文（型エイリアス）の導入
@@ -15,6 +20,11 @@ type HashResultStr = str
 class SaltConfig(TypedDict, total=False):
     length: int
     iterations: int
+    kdf_iterations: int
+
+
+# PBKDF2-HMAC-SHA256 の反復回数（OWASP の推奨値）
+DEFAULT_KDF_ITERATIONS = 600_000
 
 
 class CryptoHasher:
@@ -25,6 +35,7 @@ class CryptoHasher:
         self.config: SaltConfig = config or {"length": 32, "iterations": 100000}
         self.length: int = self.config.get("length", 32)
         self.iterations: int = self.config.get("iterations", 100000)
+        self.kdf_iterations: int = self.config.get("kdf_iterations", DEFAULT_KDF_ITERATIONS)
 
     # =====================================================================
     # 3. 継承関係の型不整合を防ぐ Self 型の適用
@@ -37,6 +48,19 @@ class CryptoHasher:
     def generate_salt(self) -> bytes:
         """安全なOS固有のランダムソルト（secrets.token_bytes相当）を生成"""
         return os.urandom(self.length)
+
+    def derive_key(self, password: str, salt: bytes, iterations: int | None = None) -> bytes:
+        """パスワードとソルトから Fernet 用の鍵を作る（PBKDF2-HMAC-SHA256）。
+
+        日本語のパスワードも OS による文字の合成方法の違いに左右されないよう、NFC に正規化してから使う。
+        """
+        kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=iterations or self.kdf_iterations)
+        return base64.urlsafe_b64encode(kdf.derive(unicodedata.normalize("NFC", password).encode("utf-8")))
+
+    @staticmethod
+    def derive_legacy_key(password: str) -> bytes:
+        """旧バージョン（v0.1.0）の鍵を再現する。古い .enc を復号するときだけ使う。"""
+        return base64.urlsafe_b64encode(password.ljust(32)[:32].encode("utf-8"))
 
     def stretch_password(self, password: str, salt: bytes) -> HashResultStr:
         """hashlibによるストレッチング処理"""

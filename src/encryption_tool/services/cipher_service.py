@@ -1,14 +1,27 @@
 from cryptography.fernet import Fernet, InvalidToken
 
+from encryption_tool.models.encrypted_header import EncryptedHeader
 from encryption_tool.models.result import EncryptionResult
 from encryption_tool.services.crypto_hasher import CryptoHasher
+
+WRONG_KEY_MESSAGE = "無効な鍵、またはデータが改ざんされています。"
 
 
 class CipherService:
     def __init__(self, hasher: CryptoHasher | None = None) -> None:
         """暗号化サービスを初期化。ハッシャーコンポーネントをコンポジション（has-a）可能にする"""
-        # 将来的にハッシュ化やソルト管理と連携する場合に備え、インスタンスを保持（委譲の準備）
+        # 鍵の導出とソルトの生成はハッシャーに委譲する
         self._hasher = hasher or CryptoHasher.create_default()
+
+    def create_header(self) -> EncryptedHeader:
+        """新しいソルトでヘッダーを作る。1回の操作につき1つ作り、フォルダ内の全ファイルで共有する"""
+        return EncryptedHeader(salt=self._hasher.generate_salt(), iterations=self._hasher.kdf_iterations)
+
+    def derive_key(self, password: str, header: EncryptedHeader | None) -> bytes:
+        """ヘッダーに合った鍵を作る。ヘッダーがなければ旧形式とみなす"""
+        if header is None:
+            return self._hasher.derive_legacy_key(password)
+        return self._hasher.derive_key(password, header.salt, header.iterations)
 
     @staticmethod
     def generate_key() -> bytes:
@@ -45,7 +58,7 @@ class CipherService:
             # 特定の例外をキャッチして安全なエラー結果を返す
             return EncryptionResult(
                 success=False,
-                error_message="無効な鍵、またはデータが改ざんされています。",
+                error_message=WRONG_KEY_MESSAGE,
             )
         except Exception as e:
             return EncryptionResult(success=False, error_message=str(e))
